@@ -1,338 +1,1170 @@
-// The content of the request flow: the diagram's nodes and arrows, the code
-// behind each node, and the steps of each example request.
+// The content of the page: the flows, their diagrams, the steps of each and the code behind them.
 
-export type NodeId =
-  | "react"
-  | "middleware"
-  | "auth"
-  | "validate"
-  | "controller"
-  | "model"
-  | "mysql"
-  | "json"
-  | "error401"
-  | "error400"
-  | "error500";
+import type { IconName } from "./icons";
 
-type Point = [x: number, y: number];
+export type FlowId = "full" | "gateway" | "cors" | "route" | "token" | "proxy" | "service" | "validate" | "controller" | "repository";
 
-type FlowNode = {
-  shape: "pill" | "box" | "diamond" | "cylinder";
-  color: string;
+export type Kind = "req" | "ok"; // on its way there, or the answer on its way back
+
+export type FlowNode = {
+  name: string;
+  sub: string;
+  icon: IconName;
+  opens?: FlowId; // the flow that shows what happens inside this node
+};
+
+type Step = {
+  node: number;
+  kind: Kind;
+  tag: string; // what is travelling, shown above the node
   title: string;
-  subtitle: string;
-  heading: string; // shown above the explanation of the current step
-  wide: Point; // centre of the node in the wide diagram
-  narrow: Point; // centre of the node in the narrow diagram
+  text: string;
+  note: string; // the value at this step, shown beside the code
 };
 
-const GREY = "#5b5f66";
-const BROWN = "#6b3f22";
-const BLUE = "#213f70";
-const PURPLE = "#65296b";
-const GREEN = "#23683a";
-const RED = "#7a2626";
-
-export const NODES: Record<NodeId, FlowNode> = {
-  react: { shape: "pill", color: GREY, title: "React client", subtitle: "fetch / axios", heading: "React client", wide: [90, 90], narrow: [115, 45] },
-  middleware: { shape: "box", color: BROWN, title: "1. Middleware", subtitle: "cors, json, router", heading: "Middleware", wide: [285, 90], narrow: [115, 155] },
-  auth: { shape: "diamond", color: BROWN, title: "2. Auth:", subtitle: "token sahi?", heading: "Auth", wide: [480, 90], narrow: [115, 280] },
-  validate: { shape: "diamond", color: BROWN, title: "3. Validate:", subtitle: "data sahi?", heading: "Validate", wide: [680, 90], narrow: [115, 420] },
-  controller: { shape: "box", color: BLUE, title: "4. Controller", subtitle: "req / res", heading: "Controller", wide: [880, 90], narrow: [115, 550] },
-  model: { shape: "box", color: PURPLE, title: "5. Model", subtitle: "SQL query", heading: "Model", wide: [1085, 90], narrow: [115, 665] },
-  mysql: { shape: "cylinder", color: GREEN, title: "6. MySQL", subtitle: "products table", heading: "MySQL", wide: [1085, 235], narrow: [115, 785] },
-  error401: { shape: "pill", color: RED, title: "401", subtitle: "Unauthorized", heading: "401 Unauthorized", wide: [480, 235], narrow: [300, 280] },
-  error400: { shape: "pill", color: RED, title: "400", subtitle: "Bad Request", heading: "400 Bad Request", wide: [680, 235], narrow: [300, 420] },
-  json: { shape: "pill", color: GREEN, title: "7. JSON", subtitle: "200 ya 201", heading: "JSON", wide: [880, 235], narrow: [300, 550] },
-  error500: { shape: "pill", color: RED, title: "500", subtitle: "Server Error", heading: "500 Server Error", wide: [1085, 365], narrow: [300, 785] },
+export type Flow = {
+  title?: string; // heading of a flow that opens from a node
+  name?: string; // on the button that goes back to this flow
+  nodes: FlowNode[];
+  home: number; // the node that every response goes straight back to
+  exits: [node: number, status: string][]; // where a response can leave the path, and what it carries
+  replies: number[]; // nodes that get an answer from the node after them
+  footnote?: string; // under the diagram; without it the text of the current step goes there
+  steps: Step[];
+  code: [line: string, ...steps: number[]][]; // each line with the steps that run it
 };
 
-export type Edge = {
-  from: NodeId;
-  to: NodeId;
-  label?: string;
-  twoWay?: boolean;
-};
-
-export const EDGES: Edge[] = [
-  { from: "react", to: "middleware", label: "request" },
-  { from: "middleware", to: "auth" },
-  { from: "auth", to: "validate", label: "Haan" },
-  { from: "validate", to: "controller", label: "Haan" },
-  { from: "controller", to: "model", label: "calls", twoWay: true },
-  { from: "model", to: "mysql", label: "query", twoWay: true },
-  { from: "auth", to: "error401", label: "Nahi" },
-  { from: "validate", to: "error400", label: "Nahi" },
-  { from: "controller", to: "json", label: "result" },
-  { from: "mysql", to: "error500", label: "DB error" },
-  { from: "error401", to: "react" },
-  { from: "error400", to: "react" },
-  { from: "json", to: "react" },
-  { from: "error500", to: "react" },
-];
-
-type Method = "GET" | "POST";
-type Snippet = { file: string; code: string };
-
-const CLIENT_CODE: Record<Method, Snippet> = {
-  GET: {
-    file: "client/src/api/products.js",
-    code: `export async function getProducts(token) {
-  const res = await fetch('/api/products', {
-    headers: { Authorization: \`Bearer \${token}\` },
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(body.message);
-  return body;
-}`,
-  },
-  POST: {
-    file: "client/src/api/products.js",
-    code: `export async function createProduct(data, token) {
-  const res = await fetch('/api/products', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: \`Bearer \${token}\`,
-    },
-    body: JSON.stringify(data),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(body.message);
-  return body;
-}`,
-  },
-};
-
-const authCode: Snippet = {
-  file: "server/middleware/auth.js",
-  code: `module.exports = (req, res, next) => {
-  const token = req.headers.authorization?.split(' ')[1];
-  try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET);
-  } catch {
-    return res.status(401).json({ message: 'Login zaroori hai' });
-  }
-  next();
-};`,
-};
-
-const validateCode: Snippet = {
-  file: "server/middleware/validate.js",
-  code: `module.exports = (req, res, next) => {
-  const { name, price } = req.body ?? {};
-  if (typeof name !== 'string' || !name.trim()
-      || typeof price !== 'number' || !(price > 0)) {
-    return res.status(400).json({
-      message: 'Name aur sahi price dijiye',
-    });
-  }
-  next();
-};`,
-};
-
-const controllerCode: Snippet = {
-  file: "server/controllers/products.js",
-  code: `exports.list = async (req, res, next) => {
-  try {
-    res.json(await Product.findAll());
-  } catch (err) { next(err); }
-};
-
-exports.create = async (req, res, next) => {
-  try {
-    const product = await Product.create(req.body);
-    res.status(201).json(product);
-  } catch (err) { next(err); }
-};`,
-};
-
-const SERVER_CODE: Record<Exclude<NodeId, "react">, Snippet> = {
-  middleware: {
-    file: "server/app.js",
-    code: `const app = express();
-
-app.use(cors({ origin: process.env.CLIENT_URL }));
-app.use(express.json());
-app.use('/api/products', productRoutes);
-app.use(errorHandler); // hamesha sabse last
-
-// routes/products.js
-router.get('/', auth, controller.list);
-router.post('/', auth, validate, controller.create);`,
-  },
-  auth: authCode,
-  validate: validateCode,
-  controller: controllerCode,
-  model: {
-    file: "server/models/products.js",
-    code: `exports.findAll = async () => {
-  const [rows] = await pool.query(
-    'SELECT id, name, price FROM products');
-  return rows;
-};
-
-exports.create = async ({ name, price }) => {
-  const [result] = await pool.execute(
-    'INSERT INTO products (name, price) VALUES (?, ?)',
-    [name, price]);
-  return { id: result.insertId, name, price };
-};`,
-  },
-  mysql: {
-    file: "server/db.js",
-    code: `const mysql = require('mysql2/promise');
-
-module.exports = mysql.createPool({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
-  connectionLimit: 10,
-});`,
-  },
-  json: controllerCode,
-  error401: authCode,
-  error400: validateCode,
-  error500: {
-    file: "server/middleware/errorHandler.js",
-    code: `module.exports = (err, req, res, next) => {
-  console.error(err); // asli error sirf server log mein
-  res.status(500).json({ message: 'Server error' });
-};`,
-  },
-};
-
-export function codeFor(node: NodeId, method: Method): Snippet {
-  return node === "react" ? CLIENT_CODE[method] : SERVER_CODE[node];
-}
-
-export type Step = {
-  node: NodeId;
-  skips?: NodeId; // a node the request passes through without stopping
-  say: string;
-  data: string;
-};
-
-type Scenario = { label: string; method: Method; steps: Step[] };
-
-const send = (data: string): Step => ({
-  node: "react",
-  say: "React API ko HTTP request bhejta hai.",
-  data,
-});
-
-const routeFound: Step = {
-  node: "middleware",
-  say: "Express CORS check karta hai, JSON body padhta hai aur sahi route dhoondhta hai.",
-  data: "Route mila: /api/products",
-};
-
-const tokenValid: Step = {
-  node: "auth",
-  say: "JWT token check hota hai. Sahi hai, to next() se aage.",
-  data: "Token valid",
-};
-
-const bodyValid: Step = {
-  node: "validate",
-  say: "Body ke fields check hote hain, taaki galat data database tak na jaye.",
-  data: "name aur price sahi hain",
-};
-
-const POST_PEN = 'POST /api/products  { "name": "Pen", "price": 20 }';
-
-export const SCENARIOS: Scenario[] = [
-  {
-    label: "Data lana (GET)",
-    method: "GET",
+export const FLOWS: Record<FlowId, Flow> = {
+  full: {
+    name: "full flow",
+    nodes: [
+      { name: "React client", sub: "fetch", icon: "react" },
+      { name: "API Gateway", sub: "cors, proxy", icon: "gateway", opens: "gateway" },
+      { name: "1. Middleware", sub: "cors, json, router", icon: "layers", opens: "service" },
+      { name: "2. Validate", sub: "data valid?", icon: "checklist", opens: "validate" },
+      { name: "3. Controller", sub: "req / res", icon: "sliders", opens: "controller" },
+      { name: "4. Service", sub: "createProduct", icon: "cube" },
+      { name: "5. Repository", sub: "insertProduct", icon: "folder", opens: "repository" },
+      { name: "6. MySQL", sub: "products table", icon: "database" },
+    ],
+    home: 1,
+    exits: [[2, "404"], [3, "400"], [4, "201"]],
+    replies: [0, 4, 5, 6],
+    footnote: "The response goes straight back from here. Middleware and Validate do not run again.",
     steps: [
-      send("GET /api/products"),
-      routeFound,
-      tokenValid,
       {
-        node: "controller",
-        skips: "validate",
-        say: "GET mein body nahi hoti, isliye validate step skip hota hai. Controller model ko call karta hai.",
-        data: "Product.findAll()",
+        node: 0,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "React sends the request",
+        text: 'The user clicked "Add product". fetch sends the method, URL, token and data together in one packet.',
+        note: "→ Keyboard, 1499",
       },
-      { node: "model", say: "Model SQL query chalata hai.", data: "SELECT id, name, price FROM products" },
-      { node: "mysql", say: "MySQL rows padh kar wapas deta hai.", data: "2 rows mili" },
-      { node: "model", say: "Model rows controller ko return karta hai.", data: "Array of products" },
-      { node: "controller", say: "Controller result ko response mein daalta hai.", data: "res.json(products)" },
-      { node: "json", say: "JSON response client ki taraf jata hai.", data: "200 OK" },
-      { node: "react", say: "React state update karta hai aur list screen par dikhti hai.", data: "setProducts(data)" },
+      {
+        node: 1,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "Gateway routes it to the right service",
+        text: "CORS and the token are checked first. Then the Gateway removes /api and passes the request to the product service.",
+        note: "→ /products",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "Middleware prepares the request",
+        text: "cors adds headers, json turns the text body into an object, and the router finds the right route.",
+        note: "→ route found",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "Validate checks the data",
+        text: "Name is text and price is a number. Both are valid, so next() lets the request continue to the Controller.",
+        note: "→ data is valid",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "Controller takes over",
+        text: "It reads name and price from req.body, then calls createProduct in the Service.",
+        note: "→ name and price",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ createProduct",
+        title: "Service calls the Repository",
+        text: "It gets only name and price, not req or res. It asks the Repository to save them, and does not write any SQL itself.",
+        note: "→ calls insertProduct",
+      },
+      {
+        node: 6,
+        kind: "req",
+        tag: "→ insertProduct",
+        title: "Repository prepares the query",
+        text: "Only the Repository talks to the database. It writes the INSERT query and sends it to MySQL.",
+        note: "→ SQL ready",
+      },
+      {
+        node: 7,
+        kind: "req",
+        tag: "→ INSERT",
+        title: "MySQL saves the data",
+        text: "The INSERT runs here. Using ? sends the values separately, which protects against SQL injection. The new row gets id 7.",
+        note: "→ row saved, id 7",
+      },
+      {
+        node: 6,
+        kind: "ok",
+        tag: "← id 7",
+        title: "Repository returns the new id",
+        text: "MySQL reports the id of the new row. The Repository passes only that id back to the Service.",
+        note: "← id 7",
+      },
+      {
+        node: 5,
+        kind: "ok",
+        tag: "← product 7",
+        title: "Service returns the product",
+        text: "The Repository returned the new id. The Service puts it together with the name and price, and returns them to the Controller.",
+        note: "← product with id 7",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "← 201 Created",
+        title: "Controller builds the response",
+        text: "The Service returned the new product. The Controller sends it back with status 201.",
+        note: "← 201 Created",
+      },
+      {
+        node: 1,
+        kind: "ok",
+        tag: "← 201 Created",
+        title: "Gateway passes the response on",
+        text: "The Gateway does not change the response. It gives the browser exactly what the service returned.",
+        note: "← 201 Created",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 201 Created",
+        title: "React updates the screen",
+        text: "res.ok is true, so the new product is added to the list. The journey is complete.",
+        note: "← Keyboard, id 7",
+      },
+    ],
+    code: [
+      ["// React client"],
+      ['const res = await fetch("/api/products", { method: "POST", headers, body });', 0],
+      ["const product = await res.json();", 12],
+      [""],
+      ["// API Gateway"],
+      ['app.use("/api", authenticate, createProxyMiddleware({ target: "http://localhost:4002" }));', 1, 11],
+      [""],
+      ["// Product service"],
+      ["app.use(cors(), express.json());", 2],
+      ['app.post("/products", validate, createProductController);', 2],
+      [""],
+      ["function validate(req, res, next) {", 3],
+      ["  req.body = v.parse(ProductSchema, req.body);", 3],
+      ["  next();", 3],
+      ["}"],
+      [""],
+      ["// Controller"],
+      ["async function createProductController(req, res) {", 4],
+      ["  const { name, price } = req.body;", 4],
+      ["  const product = await createProduct(name, price);", 4],
+      ["  res.status(201).json(product);", 10],
+      ["}"],
+      [""],
+      ["// Service"],
+      ["async function createProduct(name, price) {", 5],
+      ["  const id = await insertProduct(name, price);", 5],
+      ["  return { id, name, price };", 9],
+      ["}"],
+      [""],
+      ["// Repository"],
+      ["async function insertProduct(name, price) {", 6],
+      ['  const sql = "INSERT INTO products (name, price) VALUES (?, ?)";', 6],
+      ["  const [result] = await db.execute(sql, [name, price]);", 7],
+      ["  return result.insertId;", 8],
+      ["}"],
     ],
   },
-  {
-    label: "Data save (POST)",
-    method: "POST",
+  gateway: {
+    title: "Inside the API Gateway",
+    name: "API Gateway",
+    nodes: [
+      { name: "React client", sub: "fetch", icon: "browser" },
+      { name: "1. CORS check", sub: "origin allowed?", icon: "shield", opens: "cors" },
+      { name: "2. Route match", sub: "starts with /api?", icon: "fork", opens: "route" },
+      { name: "3. Token check", sub: "token valid?", icon: "lock", opens: "token" },
+      { name: "4. Proxy", sub: "forward request", icon: "swap", opens: "proxy" },
+      { name: "Product service", sub: "port 4002", icon: "server" },
+    ],
+    home: 0,
+    exits: [[2, "404"], [4, "201"]],
+    replies: [4],
+    footnote: "The response goes straight back from here. The earlier Gateway steps do not run again.",
     steps: [
-      send(POST_PEN),
-      routeFound,
-      tokenValid,
-      bodyValid,
-      { node: "controller", say: "Controller saaf data model ko deta hai.", data: "Product.create(req.body)" },
       {
-        node: "model",
-        say: "Values ? placeholders se jaati hain, isse SQL injection rukta hai.",
-        data: "INSERT INTO products (name, price) VALUES (?, ?)",
+        node: 0,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "The request reaches the Gateway",
+        text: "React only knows the Gateway address. It does not know which service will do the work.",
+        note: "→ POST /api/products",
       },
-      { node: "mysql", say: "MySQL nayi row save karta hai aur uski id deta hai.", data: "insertId: 3" },
-      { node: "model", say: "Model naya product return karta hai.", data: '{ id: 3, name: "Pen", price: 20 }' },
-      { node: "controller", say: "Controller status 201 set karta hai.", data: "res.status(201).json(product)" },
-      { node: "json", say: "JSON response client ki taraf jata hai.", data: "201 Created" },
-      { node: "react", say: "React naya product list mein jod deta hai.", data: "UI update" },
+      {
+        node: 1,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "CORS checks the origin",
+        text: "The Gateway compares the Origin header with its allowed list. This origin is allowed, so the browser may read the response.",
+        note: "→ origin allowed",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "Gateway matches the route",
+        text: "The URL starts with /api, so this rule is chosen. Its target is the product service.",
+        note: "→ starts with /api",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "Gateway checks the token",
+        text: "The Gateway verifies the token before forwarding. It is valid, so the request moves on to the proxy.",
+        note: "→ token is valid",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "Proxy forwards the request",
+        text: "/api is removed from the URL. The proxy then sends the same method, headers and body to port 4002.",
+        note: "→ POST /products",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ POST /products",
+        title: "The service does the work",
+        text: "Middleware, Validate, the Controller, the Service and the Repository run here, then MySQL saves the product. Go back to the full flow to see those steps.",
+        note: "→ saves the product",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "← 201 Created",
+        title: "Proxy receives the response",
+        text: "The proxy does not change the status or the body. It passes them on as they arrive.",
+        note: "← 201 Created",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 201 Created",
+        title: "React gets the response",
+        text: "For React, the answer came from the Gateway. The service behind it stays hidden.",
+        note: "← Keyboard, id 7",
+      },
+    ],
+    code: [
+      ["// React client"],
+      ['const res = await fetch(GATEWAY + "/api/products", { method: "POST", headers, body });', 0],
+      ["const product = await res.json();", 7],
+      [""],
+      ["// API Gateway"],
+      ['gateway.use(cors({ origin: "http://localhost:3000" }));', 1],
+      [""],
+      ['gateway.use("/api", (req, res, next) => {', 2],
+      ['  const token = req.headers.authorization.split(" ")[1];', 3],
+      ["  req.user = jwt.verify(token, SECRET);", 3],
+      ["  next();", 3],
+      ["}, createProxyMiddleware({", 4, 6],
+      ['  target: "http://localhost:4002",', 4, 6],
+      ["}));"],
+      [""],
+      ["// Product service, port 4002"],
+      ['app.use("/products", productRouter);', 5],
     ],
   },
-  {
-    label: "Token galat (401)",
-    method: "GET",
+  cors: {
+    title: "Inside the CORS check",
+    nodes: [
+      { name: "Browser", sub: "sends Origin", icon: "browser" },
+      { name: "1. Read origin", sub: "Origin header", icon: "search" },
+      { name: "2. Check origin", sub: "in allowed list?", icon: "list" },
+      { name: "3. Add headers", sub: "Allow-Origin", icon: "addPage" },
+      { name: "4. Preflight?", sub: "is it OPTIONS?", icon: "decision" },
+      { name: "Route match", sub: "next Gateway step", icon: "fork" },
+    ],
+    home: 0,
+    exits: [[4, "204"]],
+    replies: [],
     steps: [
-      send("GET /api/products, bina token"),
-      routeFound,
-      { node: "auth", say: "Token nahi mila ya expire ho gaya. Request yahin ruk jaati hai.", data: "jwt.verify() fail" },
       {
-        node: "error401",
-        say: "Controller aur database tak kuch nahi pahunchta.",
-        data: '401 { "message": "Login zaroori hai" }',
+        node: 0,
+        kind: "req",
+        tag: "→ OPTIONS /api/products",
+        title: "Browser asks permission first",
+        text: "This POST carries JSON and a token, so the browser first sends a small OPTIONS request. It is called a preflight.",
+        note: "→ OPTIONS goes first",
       },
-      { node: "react", say: "React user ko login page par bhej sakta hai.", data: "Login dikhao" },
+      {
+        node: 1,
+        kind: "req",
+        tag: "→ OPTIONS /api/products",
+        title: "CORS reads the Origin header",
+        text: "The browser adds the Origin header by itself. Here it is http://localhost:3000.",
+        note: "→ http://localhost:3000",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "→ OPTIONS /api/products",
+        title: "CORS checks the origin",
+        text: "http://localhost:3000 is on the allowed list, so this website may read the response.",
+        note: "→ true",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "+ Access-Control-Allow-Origin",
+        title: "CORS adds the permission headers",
+        text: "These headers tell the browser which origin, methods and headers are allowed.",
+        note: "→ headers added",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "← 204 No Content",
+        title: "The preflight is answered here",
+        text: "The method is OPTIONS, so CORS replies with a 204 itself. Nothing goes on to the next Gateway step.",
+        note: "← 204 No Content",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 204 No Content",
+        title: "Browser gets permission",
+        text: "The browser reads the headers and sees that the POST is allowed. Without them it would stop here with a CORS error.",
+        note: "← POST is allowed",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "The real POST arrives",
+        text: "Now the browser sends the real request, with the same Origin header.",
+        note: "→ http://localhost:3000",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "CORS checks the origin again",
+        text: "Every request is checked, not only the preflight. The origin is allowed.",
+        note: "→ true",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "+ Access-Control-Allow-Origin",
+        title: "CORS adds the header to the response",
+        text: "The browser needs this header on the final response too, or React cannot read it.",
+        note: "→ headers added",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "This is not a preflight",
+        text: "The method is POST, not OPTIONS, so CORS calls next().",
+        note: "→ POST, so next() runs",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ POST /api/products",
+        title: "The request moves on",
+        text: "CORS is finished. The POST continues to Route match inside the Gateway.",
+        note: "→ POST /api/products",
+      },
+    ],
+    code: [
+      ["// Browser, on http://localhost:3000"],
+      ['fetch(GATEWAY + "/api/products", { method: "POST", headers, body });', 0, 5],
+      [""],
+      ["// API Gateway"],
+      ['const allowed = ["http://localhost:3000"];'],
+      [""],
+      ["function corsCheck(req, res, next) {", 1, 6],
+      ["  const origin = req.headers.origin;", 1, 6],
+      [""],
+      ["  if (allowed.includes(origin)) {", 2, 7],
+      ['    res.setHeader("Access-Control-Allow-Origin", origin);', 3, 8],
+      ['    res.setHeader("Access-Control-Allow-Methods", "GET, POST");', 3, 8],
+      ['    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");', 3, 8],
+      ["  }"],
+      [""],
+      ['  if (req.method === "OPTIONS") {', 4, 9],
+      ["    return res.sendStatus(204);", 4],
+      ["  }"],
+      ["  next();", 9],
+      ["}"],
+      [""],
+      ["gateway.use(corsCheck);"],
+      ['gateway.use("/api", productProxy);', 10],
     ],
   },
-  {
-    label: "Data galat (400)",
-    method: "POST",
+  route: {
+    title: "Inside Route match",
+    nodes: [
+      { name: "React client", sub: "after CORS check", icon: "browser" },
+      { name: "1. app.ts", sub: "starts with /api?", icon: "search" },
+      { name: "2. /auth", sub: "match?", icon: "list" },
+      { name: "3. /users", sub: "match?", icon: "list" },
+      { name: "4. /clients", sub: "match?", icon: "list" },
+      { name: "5. authenticate", sub: "token valid?", icon: "lock" },
+      { name: "6. Proxy", sub: "to port 5002", icon: "swap" },
+      { name: "Client service", sub: "finds controller", icon: "server" },
+    ],
+    home: 0,
+    exits: [[4, "404"]],
+    replies: [],
     steps: [
-      send('POST /api/products  { "name": "" }'),
-      routeFound,
-      tokenValid,
-      { node: "validate", say: "Name khaali hai aur price nahi hai. Request yahin ruk jaati hai.", data: "Validation fail" },
       {
-        node: "error400",
-        say: "Database ko chhue bina error wapas jata hai.",
-        data: '400 { "message": "Name aur sahi price dijiye" }',
+        node: 0,
+        kind: "req",
+        tag: "→ GET /api/clients/198",
+        title: "React asks for client 198",
+        text: "The request goes to the Gateway on port 4000. It has passed CORS, and now the Gateway must find the right service.",
+        note: "→ GET /api/clients/198",
       },
-      { node: "react", say: "React form ke paas error message dikhata hai.", data: "Form error" },
+      {
+        node: 1,
+        kind: "req",
+        tag: "/api? Yes",
+        title: "app.ts checks for /api",
+        text: "The URL starts with /api, so the request goes into routes/index.ts. The part left to match is /clients/198.",
+        note: "→ yes, left: /clients/198",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "/auth? No",
+        title: "/auth does not match",
+        text: "Routes are checked one by one, from top to bottom. /clients/198 does not start with /auth.",
+        note: "→ no",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "/users? No",
+        title: "/users does not match",
+        text: "This one does not match either, so the Gateway tries the next route.",
+        note: "→ no",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "/clients? MATCH",
+        title: "/clients matches",
+        text: "The search stops here. The part left is /198. If no route had matched, the answer would be a 404.",
+        note: "→ MATCH, left: /198",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ token is valid",
+        title: "authenticate checks the token",
+        text: "The work listed in the matched route runs in order. The token check comes first.",
+        note: "→ token is valid",
+      },
+      {
+        node: 6,
+        kind: "req",
+        tag: "→ localhost:5002/api/clients/198",
+        title: "Proxy sends it to the service",
+        text: "The proxy comes second. It forwards the request to the client service on port 5002.",
+        note: "→ localhost:5002/api/clients/198",
+      },
+      {
+        node: 7,
+        kind: "req",
+        tag: "→ GET /:id",
+        title: "The service finds the controller",
+        text: "The second match happens here. The service looks at the method and the full URL, and picks getMyClientController.",
+        note: "→ id = 198",
+      },
+    ],
+    code: [
+      ["// React client"],
+      ['fetch("http://localhost:4000/api/clients/198", { headers });', 0],
+      [""],
+      ["// Gateway: app.ts"],
+      ['app.use("/api", router);', 1],
+      [""],
+      ["// Gateway: routes/index.ts"],
+      ['router.use("/auth", ...);', 2],
+      ['router.use("/users", ...);', 3],
+      [""],
+      ["router.use("],
+      ['  "/clients",', 4],
+      ["  authenticate,", 5],
+      ["  createProxyMiddleware(...)", 6],
+      [");"],
+      [""],
+      ["// Client service: client.routes.ts"],
+      ['router.get("/:id", getMyClientController);', 7],
     ],
   },
-  {
-    label: "Database error (500)",
-    method: "POST",
+  token: {
+    title: "Inside Token check",
+    nodes: [
+      { name: "React client", sub: "sends token", icon: "browser" },
+      { name: "1. Read header", sub: "starts with Bearer?", icon: "search" },
+      { name: "2. Get token", sub: "not empty?", icon: "key" },
+      { name: "3. jwt.verify", sub: "signature, expiry", icon: "lock" },
+      { name: "4. User ID", sub: "has sub?", icon: "user" },
+      { name: "5. req.authUser", sub: "id and role", icon: "addPage" },
+      { name: "Proxy", sub: "next Gateway step", icon: "swap" },
+      { name: "Client service", sub: "port 5002", icon: "server" },
+    ],
+    home: 0,
+    exits: [[1, "401"], [2, "401"], [3, "401"], [4, "401"]],
+    replies: [],
     steps: [
-      send(POST_PEN),
-      routeFound,
-      tokenValid,
-      bodyValid,
-      { node: "controller", say: "Controller model ko call karta hai.", data: "Product.create(req.body)" },
-      { node: "model", say: "Model query bhejta hai.", data: "INSERT INTO products ..." },
-      { node: "mysql", say: "MySQL band hai ya query fail ho gayi.", data: "ECONNREFUSED" },
       {
-        node: "error500",
-        say: "Error controller ke catch se next(err) hokar errorHandler tak jata hai.",
-        data: '500 { "message": "Server error" }',
+        node: 0,
+        kind: "req",
+        tag: "→ Bearer eyJhbGci...",
+        title: "React sends the token",
+        text: "The token travels in the Authorization header, after the word Bearer.",
+        note: "→ Bearer eyJhbGci...",
       },
-      { node: "react", say: 'React "dobara koshish karein" dikhata hai.', data: "Retry button" },
+      {
+        node: 1,
+        kind: "req",
+        tag: "Bearer? Yes",
+        title: 'Does the header start with "Bearer "?',
+        text: 'It does, so the check continues. If not: 401 "Authentication token is required".',
+        note: "→ yes",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "→ eyJhbGci...",
+        title: 'Remove "Bearer" and take the token',
+        text: 'Only the token is left. If it is empty: 401 "Invalid authorization format".',
+        note: "→ eyJhbGci...",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "Signature OK, not expired",
+        title: "jwt.verify checks signature and expiry",
+        text: 'The token is genuine and still valid. If either check fails: 401 "Invalid or expired token".',
+        note: "→ valid",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "sub: 12",
+        title: "Does the token hold a user ID?",
+        text: 'The user ID is stored in sub. If it is missing: 401 "Invalid token payload".',
+        note: "→ sub is 12",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ next()",
+        title: "The user is saved on the request",
+        text: "req.authUser now holds the id and role. next() then hands the request to the proxy.",
+        note: "→ id 12, role ADMIN",
+      },
+      {
+        node: 6,
+        kind: "req",
+        tag: "→ localhost:5002",
+        title: "Proxy forwards the request",
+        text: "All checks passed, so the proxy sends the request to the client service.",
+        note: "→ localhost:5002",
+      },
+      {
+        node: 7,
+        kind: "req",
+        tag: "→ GET /:id",
+        title: "The service gets the request",
+        text: "The original Authorization header arrives too. req.authUser itself exists only inside the Gateway.",
+        note: "→ request received",
+      },
+    ],
+    code: [
+      ["// React client"],
+      ['fetch(url, { headers: { Authorization: "Bearer eyJhbGci..." } });', 0],
+      [""],
+      ["// Gateway: authenticate"],
+      ["const deny = (res, message) => res.status(401).json({ message });"],
+      [""],
+      ["function authenticate(req, res, next) {"],
+      ["  const header = req.headers.authorization;", 1],
+      ['  if (!header?.startsWith("Bearer "))', 1],
+      ['    return deny(res, "Authentication token is required");'],
+      [""],
+      ["  const token = header.slice(7).trim();", 2],
+      ['  if (!token) return deny(res, "Invalid authorization format");', 2],
+      [""],
+      ["  let payload;"],
+      ["  try {"],
+      ["    payload = jwt.verify(token, SECRET);", 3],
+      ["  } catch {"],
+      ['    return deny(res, "Invalid or expired token");'],
+      ["  }"],
+      [""],
+      ['  if (!payload.sub) return deny(res, "Invalid token payload");', 4],
+      [""],
+      ["  req.authUser = { id: payload.sub, role: payload.role };", 5],
+      ["  next();", 5],
+      ["}"],
+      [""],
+      ["// Gateway: routes/index.ts"],
+      ['router.use("/clients", authenticate, createProxyMiddleware(...));', 6],
+      [""],
+      ["// Client service: client.routes.ts"],
+      ['router.get("/:id", getMyClientController);', 7],
     ],
   },
-];
+  proxy: {
+    title: "Inside Proxy",
+    nodes: [
+      { name: "React client", sub: "fetch", icon: "browser" },
+      { name: "1. Checks done", sub: "route and token", icon: "shield" },
+      { name: "2. Build URL", sub: "pathRewrite", icon: "pencil" },
+      { name: "3. Add headers", sub: "user and secret", icon: "addPage" },
+      { name: "4. Send", sub: "to port 5002", icon: "swap" },
+      { name: "Client service", sub: "status and data", icon: "server" },
+    ],
+    home: 0,
+    exits: [[4, "200"]],
+    replies: [4],
+    steps: [
+      {
+        node: 0,
+        kind: "req",
+        tag: "→ GET /api/clients/198",
+        title: "React asks for client 198",
+        text: "The request goes to the Gateway on port 4000. React does not know about port 5002.",
+        note: "→ GET /api/clients/198",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: "Left: /198",
+        title: "Route match and token check are done",
+        text: "/clients matched and the token is valid. Express has removed /api/clients, so only /198 is left.",
+        note: "→ token is valid, left: /198",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "/198 → /api/clients/198",
+        title: "pathRewrite builds the full URL",
+        text: "The service expects the full path, so pathRewrite puts /api/clients/ back in front of 198.",
+        note: "→ /api/clients/198",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "+ x-user-id, x-user-role, x-internal-secret",
+        title: "proxyReq adds the headers",
+        text: "They tell the service who the user is and that the request came from the Gateway. Only /clients gets them.",
+        note: "→ 3 headers added",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "→ localhost:5002/api/clients/198",
+        title: "The proxy sends the request",
+        text: "target decides where it goes. changeOrigin sets the Host header to localhost:5002.",
+        note: "→ localhost:5002/api/clients/198",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "→ GET /:id",
+        title: "The service prepares its answer",
+        text: "The client service finds client 198 and answers with a status and data.",
+        note: "→ id = 198",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "The answer comes back to the proxy",
+        text: "The proxy receives the status and data. It does not change them.",
+        note: "← 200 OK",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "The Gateway returns the same answer",
+        text: "React gets exactly what the service sent. The URL and header steps do not run again.",
+        note: "← client 198",
+      },
+    ],
+    code: [
+      ["// React client"],
+      ['const res = await fetch("http://localhost:4000/api/clients/198", { headers });', 0],
+      ["const client = await res.json();", 7],
+      [""],
+      ["// Gateway: routes/index.ts"],
+      ["router.use("],
+      ['  "/clients",', 1],
+      ["  authenticate,", 1],
+      ["  createProxyMiddleware({", 4, 6],
+      ['    target: "http://localhost:5002",', 4, 6],
+      ["    changeOrigin: true,", 4],
+      ['    pathRewrite: { "^/": "/api/clients/" },', 2],
+      ["    on: {"],
+      ["      proxyReq: (proxyReq, req) => {", 3],
+      ['        proxyReq.setHeader("x-user-id", req.authUser.id);', 3],
+      ['        proxyReq.setHeader("x-user-role", req.authUser.role);', 3],
+      ['        proxyReq.setHeader("x-internal-secret", process.env.INTERNAL_SECRET);', 3],
+      ["      },"],
+      ["    },"],
+      ["  })"],
+      [");"],
+      [""],
+      ["// Client service: client.routes.ts"],
+      ['router.get("/:id", getMyClientController);', 5],
+    ],
+  },
+  service: {
+    title: "Inside the client service",
+    name: "client service",
+    nodes: [
+      { name: "API Gateway", sub: "port 4000", icon: "swap" },
+      { name: "1. Verify", sub: "verifyGateway", icon: "lock" },
+      { name: "2. Controller", sub: "req / res", icon: "sliders", opens: "controller" },
+      { name: "3. Repository", sub: "findChildUsers", icon: "cube", opens: "repository" },
+      { name: "Database", sub: "users and P&L", icon: "database" },
+    ],
+    home: 0,
+    exits: [[1, "403"], [2, "200"]],
+    replies: [2, 3],
+    steps: [
+      {
+        node: 0,
+        kind: "req",
+        tag: "+ 3 headers",
+        title: "Gateway sends the request on",
+        text: "The token is valid, so the Gateway adds x-user-id, x-user-role and x-internal-secret, then forwards the request.",
+        note: "→ 3 headers added",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: "Secret OK",
+        title: "verifyGateway checks the secret",
+        text: "The secret is correct, so req.user gets the id and role and next() runs. A missing or wrong secret gets a 403.",
+        note: "→ id 12, role ADMIN",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: '→ listMyClients("rahul")',
+        title: "Controller finds the user",
+        text: 'It looks up the username from req.params.id. If nobody has that username, the answer is 404 "User not found".',
+        note: "→ user rahul found",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "→ findChildUsers",
+        title: "Repository prepares the query",
+        text: "It asks for the direct children of this user, together with the P&L total of each one.",
+        note: "→ SQL ready",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "→ SELECT",
+        title: "Database runs the query",
+        text: "The database finds the child users and adds up their P&L.",
+        note: "→ child users found",
+      },
+      {
+        node: 3,
+        kind: "ok",
+        tag: "← rows",
+        title: "Repository returns the rows",
+        text: "The rows still use the database field names, such as user_id.",
+        note: "← rows with user_id",
+      },
+      {
+        node: 2,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "Controller builds the response",
+        text: "user_id is renamed to username. sendSuccess then sends code 1, a message and the client list.",
+        note: "← user_id is now username",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "The response reaches the Gateway",
+        text: "The Gateway passes it to React unchanged. The secret check does not run again.",
+        note: "← 200 OK",
+      },
+    ],
+    code: [
+      ["// API Gateway, port 4000"],
+      ['proxyReq.setHeader("x-user-id", req.authUser.id);', 0],
+      ['proxyReq.setHeader("x-user-role", req.authUser.role);', 0],
+      ['proxyReq.setHeader("x-internal-secret", INTERNAL_SECRET);', 0],
+      ["// the proxy returns the response unchanged", 7],
+      [""],
+      ["// client.routes.ts"],
+      ['router.get("/client-list/:id", verifyGateway, listMyClientsController);', 1],
+      [""],
+      ["// verifyGateway"],
+      ["const deny = (res, message) => res.status(403).json({ message });"],
+      [""],
+      ["function verifyGateway(req, res, next) {", 1],
+      ['  const secret = req.headers["x-internal-secret"];', 1],
+      ['  if (!secret) return deny(res, "Forbidden: Gateway access only");', 1],
+      ['  if (secret !== INTERNAL_SECRET) return deny(res, "Invalid Gateway credentials");', 1],
+      ['  req.user = { id: req.headers["x-user-id"], role: req.headers["x-user-role"] };', 1],
+      ["  next();", 1],
+      ["}"],
+      [""],
+      ["// Controller"],
+      ["async function listMyClientsController(req, res) {", 2],
+      ["  const clients = await listMyClients(req.params.id);", 2],
+      ['  sendSuccess(res, "Clients fetched successfully", clients);', 6],
+      ["}"],
+      [""],
+      ["// Service"],
+      ["async function listMyClients(username) {", 2],
+      ["  const user = await findUserByUsername(username);", 2],
+      ['  if (!user) throw new AppError(404, "User not found");', 2],
+      ["  const rows = await findChildUsers(user.id);"],
+      ["  return rows.map((r) => ({ username: r.user_id, pnl: r.total_pnl }));", 6],
+      ["}"],
+      [""],
+      ["// Repository"],
+      ["async function findChildUsers(parentId) {", 3],
+      ["  const sql = `SELECT u.user_id, SUM(p.amount) AS total_pnl", 3],
+      ["    FROM users u LEFT JOIN pnl p ON p.user_id = u.id", 3],
+      ["    WHERE u.parent_id = ? GROUP BY u.id`;", 3],
+      ["  const [rows] = await db.execute(sql, [parentId]);", 4],
+      ["  return rows;", 5],
+      ["}"],
+      [""],
+      ["// sendSuccess"],
+      ["const sendSuccess = (res, message, data) =>"],
+      ["  res.json({ code: 1, message, data });"],
+    ],
+  },
+  validate: {
+    title: "Inside Validate",
+    nodes: [
+      { name: "React client", sub: "sends the form", icon: "browser" },
+      { name: "1. Account type", sub: "in allowed list?", icon: "list" },
+      { name: "2. Login fields", sub: "not empty?", icon: "key" },
+      { name: "3. Deposit", sub: "0 or more?", icon: "card" },
+      { name: "4. Partnership", sub: "0 to 100?", icon: "percent" },
+      { name: "5. Role rule", sub: "CLIENT or 1+?", icon: "decision" },
+      { name: "Controller", sub: "gets valid data", icon: "sliders" },
+    ],
+    home: 0,
+    exits: [[5, "400"]],
+    replies: [],
+    steps: [
+      {
+        node: 0,
+        kind: "req",
+        tag: "→ create client",
+        title: "The form data reaches Validate",
+        text: "createClientSchema checks every field and collects all the errors. It does not stop at the first one.",
+        note: "→ checks start",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: "MASTER? Yes",
+        title: "Is the account type allowed?",
+        text: "accountType must be one of the six roles in the list. MASTER is one of them.",
+        note: "→ MASTER is allowed",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "All 3 filled",
+        title: "Are the login fields filled in?",
+        text: "username, password and masterPassword must each be text with at least one character.",
+        note: "→ all 3 filled",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "500 is OK",
+        title: "Is the deposit valid?",
+        text: "deposit is optional. If it is sent, it must be a number and cannot be below 0.",
+        note: "→ 500",
+      },
+      {
+        node: 4,
+        kind: "req",
+        tag: "10 is OK",
+        title: "Is the partnership between 0 and 100?",
+        text: "If partnershipPercentage is missing or null, it becomes 0. Otherwise it must be a number from 0 to 100.",
+        note: "→ 10",
+      },
+      {
+        node: 5,
+        kind: "req",
+        tag: "MASTER with 10? Yes",
+        title: "Does this role need a partnership?",
+        text: "A CLIENT can have 0. Every other role needs at least 1, so a missing value fails here. This MASTER has 10.",
+        note: "→ MASTER has 10",
+      },
+      {
+        node: 6,
+        kind: "req",
+        tag: "→ next()",
+        title: "The Controller gets valid data",
+        text: "Every check passed, so next() runs. If any check had failed, a 400 would go back and the Controller would not run.",
+        note: "→ data is valid",
+      },
+    ],
+    code: [
+      ['import * as v from "valibot";'],
+      ['import { UserRole } from "../../constant";'],
+      [""],
+      ["export const createClientSchema = v.pipe(", 0],
+      ["  v.object({", 0],
+      ["    accountType: v.picklist(", 1],
+      ["      [", 1],
+      ["        UserRole.CLIENT,", 1],
+      ["        UserRole.ADMIN,", 1],
+      ["        UserRole.MASTER,", 1],
+      ["        UserRole.SUB_SUPER_MASTER,", 1],
+      ["        UserRole.SUPER_MASTER,", 1],
+      ["        UserRole.SUPER_ADMIN,", 1],
+      ["      ],", 1],
+      ['      "Invalid account type"', 1],
+      ["    ),", 1],
+      [""],
+      ['    username: v.pipe(v.string(), v.minLength(1, "Username and password are required")),', 2],
+      [""],
+      ['    password: v.pipe(v.string(), v.minLength(1, "Username and password are required")),', 2],
+      [""],
+      ['    masterPassword: v.pipe(v.string(), v.minLength(1, "Master password is required")),', 2],
+      [""],
+      ['    deposit: v.optional(v.pipe(v.number(), v.minValue(0, "Deposit cannot be negative"))),', 3],
+      [""],
+      ["    partnershipPercentage: v.nullish(", 4],
+      ["      v.pipe(", 4],
+      ['        v.number("partnershipPercentage must be a number"),', 4],
+      ['        v.minValue(0, "partnershipPercentage cannot be negative"),', 4],
+      ['        v.maxValue(100, "partnershipPercentage cannot be more than 100")', 4],
+      ["      ),", 4],
+      ["      0", 4],
+      ["    ),", 4],
+      ["  }),"],
+      [""],
+      ["  // CLIENT ke alawa sabke liye required"],
+      ["  v.forward(", 5],
+      ["    v.partialCheck(", 5],
+      ['      [["accountType"], ["partnershipPercentage"]],', 5],
+      ["      (input) => input.accountType === UserRole.CLIENT || input.partnershipPercentage >= 1,", 5],
+      ['      "partnershipPercentage is required"', 5],
+      ["    ),", 5],
+      ['    ["partnershipPercentage"]', 5],
+      ["  )", 5],
+      [");"],
+      [""],
+      ["// Example: running the schema"],
+      ["function validate(req, res, next) {"],
+      ["  const result = v.safeParse(createClientSchema, req.body);"],
+      ["  if (!result.success) return res.status(400).json({ message: result.issues[0].message });"],
+      ["  req.body = result.output;", 6],
+      ["  next();", 6],
+      ["}"],
+    ],
+  },
+  controller: {
+    title: "Inside the Controller",
+    nodes: [
+      { name: "API Gateway", sub: "port 4000", icon: "swap" },
+      { name: "1. User check", sub: "req.user?", icon: "user" },
+      { name: "2. Read request", sub: "params, query", icon: "search" },
+      { name: "3. getMyClient", sub: "id, query", icon: "cube" },
+      { name: "4. sendSuccess", sub: "data, message", icon: "check" },
+    ],
+    home: 0,
+    exits: [[1, "401"], [4, "200"]],
+    replies: [],
+    steps: [
+      {
+        node: 0,
+        kind: "req",
+        tag: "→ GET /:id",
+        title: "The request reaches the controller",
+        text: "The route matched GET /:id, so getMyClientController runs with req and res.",
+        note: "→ GET /:id",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: "req.user? Yes",
+        title: "Is there a user on the request?",
+        text: 'req.user is set, so the code continues. If not, it throws UnauthorizedError "Missing access token".',
+        note: "→ user found",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: '→ params.id = "198"',
+        title: "Take params and query from req",
+        text: "params holds the id from the URL. query holds anything after the ? in the URL.",
+        note: "→ id = 198",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: '→ getMyClient("198", query)',
+        title: "getMyClient fetches the client",
+        text: "The controller waits here until the data arrives.",
+        note: "→ client 198 found",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "sendSuccess builds the response",
+        text: 'It sends the data with the message "Client fetched successfully".',
+        note: "← 200 OK",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← 200 OK",
+        title: "The response reaches the Gateway",
+        text: "The Gateway passes it to React unchanged. The user check does not run again.",
+        note: "← client 198",
+      },
+    ],
+    code: [
+      ["// Controller"],
+      ["export const getMyClientController = async (req: Request, res: Response) => {", 0],
+      ["  if (!req.user) {", 1],
+      ['    throw new UnauthorizedError("Missing access token");'],
+      ["  }"],
+      ["  const { params, query } = req;", 2],
+      [""],
+      ["  const data = await getMyClient(params.id as string, query);", 3],
+      ['  return sendSuccess(res, data, "Client fetched successfully");', 4, 5],
+      ["};"],
+    ],
+  },
+  repository: {
+    title: "Inside the Repository",
+    nodes: [
+      { name: "Service", sub: "sends username", icon: "cube" },
+      { name: "1. where", sub: "which user?", icon: "search" },
+      { name: "2. select", sub: "which fields?", icon: "list" },
+      { name: "3. Database", sub: "users and roles", icon: "database" },
+      { name: "4. Found?", sub: "user or null", icon: "decision" },
+    ],
+    home: 0,
+    exits: [[4, "user"]],
+    replies: [],
+    steps: [
+      {
+        node: 0,
+        kind: "req",
+        tag: '→ "rahul"',
+        title: "The Service asks for a user",
+        text: "The Service passes a username. The Repository only fetches the data.",
+        note: "→ username = rahul",
+      },
+      {
+        node: 1,
+        kind: "req",
+        tag: 'user_id = "rahul"',
+        title: "where picks the user",
+        text: "It looks for the row whose user_id equals the username. findUnique needs user_id to be unique in the schema.",
+        note: "→ user_id = rahul",
+      },
+      {
+        node: 2,
+        kind: "req",
+        tag: "9 fields + role",
+        title: "select picks the fields",
+        text: "Only these fields come back. roles is a related table, so its id and role_name are fetched too.",
+        note: "→ 9 fields and the role",
+      },
+      {
+        node: 3,
+        kind: "req",
+        tag: "→ findUnique",
+        title: "Prisma runs the query",
+        text: "Prisma turns this into SQL and runs it. await waits until the database answers.",
+        note: "→ database answered",
+      },
+      {
+        node: 4,
+        kind: "ok",
+        tag: "User found? Yes",
+        title: "Was a user found?",
+        text: "rahul exists, so the if block is skipped. If nobody matched, user would be null and the function would return null.",
+        note: "→ user exists, skip",
+      },
+      {
+        node: 0,
+        kind: "ok",
+        tag: "← user",
+        title: "The Service gets the user",
+        text: 'The Service now has the user and role. If it got null, it could answer with 404 "User not found".',
+        note: "← user with role",
+      },
+    ],
+    code: [
+      ["// Repository"],
+      ["export const findUserByUsername = async (username: string) => {", 0],
+      ["  const user = await prisma.users.findUnique({", 3],
+      ["    where: { user_id: username },", 1],
+      ["    select: {", 2],
+      ["      id: true,", 2],
+      ["      user_id: true,", 2],
+      ["      hierarchy_path: true,", 2],
+      ["      balance: true,", 2],
+      ["      initial_balance: true,", 2],
+      ["      partnership_percentage: true,", 2],
+      ["      user_status: true,", 2],
+      ["      created_at: true,", 2],
+      ["      bet_lock: true,", 2],
+      ["      roles: { select: { id: true, role_name: true } },", 2],
+      ["    },", 2],
+      ["  });", 3],
+      ["  if (!user) {", 4],
+      ["    return null;"],
+      ["  }"],
+      ["  return user;", 5],
+      ["};"],
+    ],
+  },
+};

@@ -1,160 +1,206 @@
-import { EDGES, NODES, type Edge, type NodeId, type Step } from "./flow-data";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { FLOWS, type Flow, type FlowId, type FlowNode, type Kind } from "./flow-data";
+import { ICONS } from "./icons";
+import { EASE, prefersStill } from "./motion";
 
-type Layout = "wide" | "narrow";
+// Sizes are in the diagram's own units. The stylesheet scales them (--u) so that the whole path fits the screen.
+const HEIGHT = 372;
+const HALF_NODE = 62;
+const THERE = 136; // height of the arrows that go to the next node
+const BACK = 172; // of the arrows that come back from it
+const BOTTOM = 220; // of the nodes
+const SHELF = 300; // of the line that takes responses straight home
 
-const VIEW_BOX = { wide: "10 25 1160 435", narrow: "0 0 400 840" };
+const nodeX = (i: number) => 100 + 170 * i;
+const units = (n: number) => `calc(${n} * var(--u))`;
 
-// Half the width and half the height of each shape.
-const HALF_SIZE = {
-  wide: { pill: [66, 32], box: [70, 32], diamond: [76, 52], cylinder: [68, 42] },
-  narrow: { pill: [58, 32], box: [76, 32], diamond: [82, 52], cylinder: [68, 42] },
-};
+type Point = [x: number, y: number];
 
-const GAP = 4; // between an arrowhead and the shape it points to
-
-function place(id: NodeId, layout: Layout) {
-  const [x, y] = NODES[id][layout];
-  const [w, h] = HALF_SIZE[layout][NODES[id].shape];
-  return { x, y, w, h };
+// What the request has touched up to the given step, by the colour it left there.
+function trace({ steps, home }: Flow, step: number) {
+  const seen: Record<number, Kind> = { [steps[0].node]: steps[0].kind };
+  const wires: Record<string, Kind> = {};
+  for (let i = 1; i <= step; i++) {
+    const from = steps[i - 1].node;
+    const { node, kind } = steps[i];
+    seen[node] = kind;
+    if (node > from) {
+      wires[`next ${from}`] = "req";
+    } else if (node === home) {
+      wires[`exit ${from}`] = wires.home = kind;
+      for (let n = from; n > home; n--) wires[`shelf ${n}`] = kind;
+    } else {
+      wires[`reply ${node}`] = kind;
+    }
+  }
+  return { seen, wires };
 }
 
-function Arrow({ edge, layout, lit }: { edge: Edge; layout: Layout; lit: boolean }) {
-  const a = place(edge.from, layout);
-  const b = place(edge.to, layout);
-  const startGap = edge.twoWay ? GAP : 0;
-  let d: string;
-  let labelX = 0;
-  let labelY = 0;
+// The way the dot moves between two steps.
+function wayBetween({ steps, home }: Flow, step: number): Point[] {
+  const from = nodeX(steps[step - 1].node);
+  const to = nodeX(steps[step].node);
+  if (to > from) return [[from, THERE], [to, THERE]];
+  if (steps[step].node === home) return [[from, 190], [from, SHELF], [to, SHELF], [to, 190]];
+  return [[from, BACK], [to, BACK]];
+}
 
-  if (edge.to === "react") {
-    // Responses share one line back: under the wide diagram, or up the right side of the narrow one.
-    d =
-      layout === "wide"
-        ? `M${a.x} ${a.y + a.h}V440H${b.x}V${b.y + b.h + GAP}`
-        : `M${a.x + a.w} ${a.y}H386V${b.y}H${b.x + b.w + GAP}`;
-  } else if (a.y === b.y) {
-    const start = a.x + a.w + startGap;
-    const end = b.x - b.w - GAP;
-    d = `M${start} ${a.y}H${end}`;
-    labelX = (start + end) / 2;
-    labelY = a.y - 12;
-  } else {
-    const start = a.y + a.h + startGap;
-    const end = b.y - b.h - GAP;
-    d = `M${a.x} ${start}V${end}`;
-    labelX = layout === "wide" ? a.x : a.x + 38;
-    labelY = (start + end) / 2 + 4;
-  }
-
-  const head = `url(#arrow-${layout})`;
-  return (
-    <>
-      <path
-        className={lit ? "edge on" : "edge"}
-        d={d}
-        markerStart={edge.twoWay ? head : undefined}
-        markerEnd={head}
-      />
-      {edge.label ? (
-        <text className="label" x={labelX} y={labelY}>
-          {edge.label}
-        </text>
-      ) : null}
-    </>
+function travel(dot: SVGGElement, way: Point[]) {
+  const lengths = way.map(([x, y], i) => (i ? Math.hypot(x - way[i - 1][0], y - way[i - 1][1]) : 0));
+  const total = lengths.reduce((a, b) => a + b);
+  let done = 0;
+  dot.animate(
+    way.map(([x, y], i) => ({ transform: `translate(${x}px, ${y}px)`, offset: (done += lengths[i]) / total })),
+    { duration: way.length > 2 ? 1500 : 900, easing: EASE },
   );
 }
 
-function Shape({ id, layout }: { id: NodeId; layout: Layout }) {
-  const { x, y, w, h } = place(id, layout);
-  const { shape, color } = NODES[id];
+type WireProps = { d: string; head?: string; kind?: Kind };
 
-  if (shape === "diamond") {
-    return <path className="shape" fill={color} d={`M${x - w} ${y}L${x} ${y - h}L${x + w} ${y}L${x} ${y + h}Z`} />;
-  }
-  if (shape === "cylinder") {
-    const top = y - h + 9;
-    const bottom = y + h - 9;
-    return (
-      <>
-        <path className="shape" fill={color} d={`M${x - w} ${top}V${bottom}A${w} 9 0 0 0 ${x + w} ${bottom}V${top}`} />
-        <ellipse className="shape" fill={color} cx={x} cy={top} rx={w} ry={9} />
-      </>
-    );
-  }
+function Wire({ d, head, kind }: WireProps) {
   return (
-    <rect
-      className="shape"
-      fill={color}
-      x={x - w}
-      y={y - h}
-      width={2 * w}
-      height={2 * h}
-      rx={shape === "pill" ? h : 5}
-    />
-  );
-}
-
-function Node({ id, layout, on, now }: { id: NodeId; layout: Layout; on: boolean; now: boolean }) {
-  const { x, y } = place(id, layout);
-  const { shape, title, subtitle } = NODES[id];
-  const textY = shape === "cylinder" ? y + 6 : y;
-  return (
-    <g className={`node${on ? " on" : ""}${now ? " now" : ""}`}>
-      <Shape id={id} layout={layout} />
-      <text x={x} y={textY - 3}>
-        {title}
-      </text>
-      <text className="subtitle" x={x} y={textY + 15}>
-        {subtitle}
-      </text>
+    <g className={`wire ${kind ?? ""}`}>
+      <path d={d} />
+      {head ? <path className="head" d={head} /> : null}
     </g>
   );
 }
 
-// Draws the whole flow and lights up the path taken by the given steps.
-export function FlowDiagram({ layout, steps }: { layout: Layout; steps: Step[] }) {
-  const current = steps[steps.length - 1].node;
-  const visited = new Set(steps.map((step) => step.node));
-  const stops = steps.flatMap(({ skips, node }) => (skips ? [skips, node] : [node]));
-  const isLit = ({ from, to }: Edge) =>
-    stops.some((stop, i) => (stop === to && stops[i - 1] === from) || (stop === from && stops[i - 1] === to));
+function Wires({ flow, wires }: { flow: Flow; wires: Record<string, Kind> }) {
+  const { nodes, home, exits, replies } = flow;
+  const homeX = nodeX(home);
+  const lastExit = exits[exits.length - 1][0];
+  return (
+    <>
+      {nodes.slice(1).map((_, n) => {
+        const tip = nodeX(n + 1) - HALF_NODE - 1;
+        return (
+          <Wire
+            key={n}
+            d={`M${nodeX(n) + HALF_NODE} ${THERE}H${tip - 6}`}
+            head={`M${tip - 8} ${THERE - 4}L${tip} ${THERE}L${tip - 8} ${THERE + 4}Z`}
+            kind={wires[`next ${n}`]}
+          />
+        );
+      })}
+      {replies.map((n) => {
+        const tip = nodeX(n) + HALF_NODE + 1;
+        return (
+          <Wire
+            key={n}
+            d={`M${nodeX(n + 1) - HALF_NODE} ${BACK}H${tip + 6}`}
+            head={`M${tip + 8} ${BACK - 4}L${tip} ${BACK}L${tip + 8} ${BACK + 4}Z`}
+            kind={wires[`reply ${n}`]}
+          />
+        );
+      })}
+      {exits.map(([n]) => (
+        <Wire key={n} d={`M${nodeX(n)} ${BOTTOM}V${SHELF}`} kind={wires[`exit ${n}`]} />
+      ))}
+      {Array.from({ length: lastExit - home }, (_, i) => lastExit - i).map((n) => (
+        <Wire key={n} d={`M${nodeX(n)} ${SHELF}H${nodeX(n - 1)}`} kind={wires[`shelf ${n}`]} />
+      ))}
+      <Wire
+        d={`M${homeX} ${SHELF}V${BOTTOM + 7}`}
+        head={`M${homeX - 4} ${BOTTOM + 9}L${homeX} ${BOTTOM + 1}L${homeX + 4} ${BOTTOM + 9}Z`}
+        kind={wires.home}
+      />
+    </>
+  );
+}
 
-  // Responses share one line back to React, so the lit one goes last, on top of the others.
-  const isLitResponse = (edge: Edge) => edge.to === "react" && isLit(edge);
-  const edges = [...EDGES].sort((a, b) => Number(isLitResponse(a)) - Number(isLitResponse(b)));
+type NodeProps = { node: FlowNode; x: number; state: string; onOpen: (id: FlowId) => void };
+
+function Node({ node: { name, sub, icon, opens }, x, state, onOpen }: NodeProps) {
+  const content = (
+    <>
+      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+        {ICONS[icon]}
+      </svg>
+      <span>
+        <b>{name}</b>
+        <br />
+        {sub}
+        {opens ? <span className="see">See inside</span> : null}
+      </span>
+    </>
+  );
+  const props = { className: `node ${state}`, style: { left: units(x - HALF_NODE) } };
+  return opens ? (
+    <button type="button" {...props} onClick={() => onOpen(opens)}>
+      {content}
+    </button>
+  ) : (
+    <div {...props}>{content}</div>
+  );
+}
+
+type FlowDiagramProps = { id: FlowId; step: number; onOpen: (id: FlowId) => void };
+
+// Draws a flow and shows how far the request has come.
+export function FlowDiagram({ id, step, onOpen }: FlowDiagramProps) {
+  const flow = FLOWS[id];
+  const { nodes, home, exits, footnote, steps } = flow;
+  const { node, kind, tag, text } = steps[step];
+  const { seen, wires } = trace(flow, step);
+  const width = nodes.length * 170 + 30;
+  const x = nodeX(node);
+  const dotY = kind === "req" ? THERE : node === home ? 190 : BACK;
+
+  const box = useRef<HTMLDivElement>(null);
+  const dot = useRef<SVGGElement>(null);
+  const previous = useRef({ id, step });
+
+  useLayoutEffect(() => {
+    const was = previous.current;
+    previous.current = { id, step };
+    if (was.id === id && was.step === step) return;
+    // The button that opened or closed a flow is gone now, so the keyboard continues from the diagram.
+    if (was.id !== id) box.current!.focus({ preventScroll: true });
+    else if (step === was.step + 1 && !prefersStill()) travel(dot.current!, wayBetween(FLOWS[id], step));
+    // On a small screen the diagram scrolls sideways; keep the current node in sight.
+    const { scrollWidth, clientWidth } = box.current!;
+    const left = (x / width) * scrollWidth - clientWidth / 2;
+    box.current!.scrollTo({ left, behavior: prefersStill() ? "auto" : "smooth" });
+  }, [id, step, x, width]);
 
   return (
-    <svg
-      className={layout}
-      viewBox={VIEW_BOX[layout]}
-      role="img"
-      aria-label="React se request middleware, auth, validation, controller aur model se MySQL tak jaati hai; har response React ko wapas milta hai"
-    >
-      <defs>
-        <marker
-          id={`arrow-${layout}`}
-          viewBox="0 0 10 10"
-          refX="8"
-          refY="5"
-          markerWidth="9"
-          markerHeight="9"
-          markerUnits="userSpaceOnUse"
-          orient="auto-start-reverse"
-        >
-          <path d="M0 0L10 5L0 10z" fill="#ddd" />
-        </marker>
-      </defs>
-      {edges.map((edge) => (
-        <Arrow key={`${edge.from}-${edge.to}`} edge={edge} layout={layout} lit={isLit(edge)} />
-      ))}
-      {layout === "wide" ? (
-        <text className="label" x={285} y={445}>
-          response wapas React ko
-        </text>
-      ) : null}
-      {(Object.keys(NODES) as NodeId[]).map((id) => (
-        <Node key={id} id={id} layout={layout} on={visited.has(id)} now={id === current} />
-      ))}
-    </svg>
+    <div className="diagram" ref={box} tabIndex={0} role="group" aria-label="Request flow diagram">
+      <div key={id} className={`stage ${id}`} style={{ "--w": width } as CSSProperties}>
+        <svg viewBox={`0 0 ${width} ${HEIGHT}`} aria-hidden="true">
+          <Wires flow={flow} wires={wires} />
+          {exits.map(([n, status]) => (
+            <g key={n} className={`status ${wires[`exit ${n}`] ?? ""}`}>
+              <rect x={nodeX(n) - 26} y={246} width={52} height={26} rx={13} />
+              <text x={nodeX(n)} y={263}>
+                {status}
+              </text>
+            </g>
+          ))}
+          <g ref={dot} className={`dot ${kind}`} style={{ transform: `translate(${x}px, ${dotY}px)` }}>
+            <circle className="ring" r={11} />
+            <circle r={6} />
+          </g>
+        </svg>
+        {nodes.map((n, i) => (
+          <Node
+            key={n.name}
+            node={n}
+            x={nodeX(i)}
+            state={i === node ? `now ${kind}` : seen[i] ? `seen ${seen[i]}` : ""}
+            onOpen={onOpen}
+          />
+        ))}
+        <div className={`tag ${kind}`} style={{ left: units(x) }}>
+          {tag}
+        </div>
+        <p className="footnote">{footnote ?? text}</p>
+        <div className="legend">
+          <span className="req">Request</span>
+          <span className="ok">Response</span>
+          <span className="bad">Error</span>
+        </div>
+      </div>
+    </div>
   );
 }

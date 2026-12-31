@@ -1,22 +1,32 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { NODES, SCENARIOS, codeFor } from "./flow-data";
+import { ASIDES } from "./asides";
+import { CodeView } from "./code-view";
+import { FLOWS, type FlowId } from "./flow-data";
 import { FlowDiagram } from "./flow-diagram";
 
-const STEP_MS = 1800;
+const STEP_MS = 2600;
 
-// The page opens on a finished POST request, with its whole path lit up.
-const INITIAL_VIEW = { scenario: 1, step: SCENARIOS[1].steps.length - 1, playing: false };
+type Place = { flow: FlowId; step: number };
 
 export function RequestFlow() {
-  const [view, setView] = useState(INITIAL_VIEW);
-  const { scenario, step, playing } = view;
-  const { method, steps } = SCENARIOS[scenario];
+  const [view, setView] = useState<Place & { playing: boolean }>({ flow: "full", step: 0, playing: false });
+  const [trail, setTrail] = useState<Place[]>([]); // where each open flow was opened from
+  const { flow, step, playing } = view;
+  const { title, footnote, steps } = FLOWS[flow];
   const last = steps.length - 1;
-  const { node, say, data } = steps[step];
-  const { file, code } = codeFor(node, method);
-  const stepsSoFar = steps.slice(0, step + 1);
+  const aside = ASIDES[flow];
+
+  function open(id: FlowId) {
+    setTrail([...trail, { flow, step }]);
+    setView({ flow: id, step: 0, playing: false });
+  }
+
+  function goBack() {
+    setView({ ...trail[trail.length - 1], playing: false });
+    setTrail(trail.slice(0, -1));
+  }
 
   // Every button press sets a new view, which also restarts the wait for the next step.
   useEffect(() => {
@@ -29,52 +39,52 @@ export function RequestFlow() {
   }, [view, last]);
 
   return (
-    <>
-      <div className="requests" role="group" aria-label="Request chuniye">
-        {SCENARIOS.map(({ label }, i) => (
-          <button
-            key={label}
-            aria-pressed={i === scenario}
-            onClick={() => setView({ scenario: i, step: 0, playing: true })}
-          >
-            {label}
+    <div className="flow">
+      {title ? (
+        <div className="bar top">
+          <button type="button" className="pill" onClick={goBack}>
+            {`Back to ${FLOWS[trail[trail.length - 1].flow].name}`}
           </button>
-        ))}
+          <h2>{title}</h2>
+        </div>
+      ) : null}
+
+      <FlowDiagram id={flow} step={step} onOpen={open} />
+
+      <div className="bar">
+        <button
+          type="button"
+          className="pill play"
+          onClick={() => setView({ flow, step: !playing && step === last ? 0 : step, playing: !playing })}
+        >
+          {playing ? "Pause" : step === last ? "Replay" : "Play"}
+        </button>
+        <div className="steps" role="group" aria-label="Choose a step">
+          {steps.map(({ kind, title }, i) => (
+            <button
+              key={i}
+              type="button"
+              className={i <= step ? kind : ""}
+              aria-label={`Step ${i + 1}: ${title}`}
+              aria-current={i === step ? "step" : undefined}
+              onClick={() => setView({ flow, step: i, playing: false })}
+            >
+              {i + 1}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Both layouts are rendered; the stylesheet shows the one that fits. */}
-      <div className="diagram">
-        <FlowDiagram layout="wide" steps={stepsSoFar} />
-        <FlowDiagram layout="narrow" steps={stepsSoFar} />
+      <div className="current" aria-live="polite">
+        <h2>{steps[step].title}</h2>
+        {/* Without a footnote of its own, the diagram already shows this text. */}
+        {footnote ? <p>{steps[step].text}</p> : null}
       </div>
 
-      <section className="current">
-        <div>
-          <div aria-live="polite">
-            <p className="count">{`Step ${step + 1} / ${steps.length}`}</p>
-            <h2>{NODES[node].heading}</h2>
-            <p>{say}</p>
-            <p className="data">{data}</p>
-          </div>
-          <div className="controls">
-            <button onClick={() => setView({ scenario, step: step === last ? 0 : step, playing: !playing })}>
-              {playing ? "Pause" : "Play"}
-            </button>
-            <button disabled={step === 0} onClick={() => setView({ scenario, step: step - 1, playing: false })}>
-              Pichla
-            </button>
-            <button disabled={step === last} onClick={() => setView({ scenario, step: step + 1, playing: false })}>
-              Agla
-            </button>
-          </div>
-        </div>
-        <div>
-          <p className="file">{file}</p>
-          <pre tabIndex={0} aria-label="Code">
-            <code>{code}</code>
-          </pre>
-        </div>
-      </section>
-    </>
+      <div className="details">
+        <CodeView id={flow} step={step} />
+        {aside ? <div className="aside">{aside}</div> : null}
+      </div>
+    </div>
   );
 }

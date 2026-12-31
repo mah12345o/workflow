@@ -1,10 +1,11 @@
 # Claude Code — project context
 
+
 <!-- cloude-code-toolbox:mcp-skills-awareness-begin -->
 
 ### MCP & Skills awareness (Claude Code ToolBox)
 
-_Last synced: 2026-12-29T13:35:50.574Z._
+_Last synced: 2026-12-30T05:59:50.291Z._
 
 - **Full report:** `.claude/cloude-code-toolbox-mcp-skills-awareness.md` in this workspace (auto-overwritten on each scan). Use it as ground truth for configured servers and skill folders.
 - **MCP:** For **live tools** in Claude Code, enable the matching server via `/mcp`. Servers are configured in `~/.claude.json` (user) and `.mcp.json` (project).
@@ -34,3 +35,18 @@ _None found (or no workspace open)._
 _None found._
 
 <!-- cloude-code-toolbox:mcp-skills-awareness-end -->
+<!-- cloude-code-toolbox:token-optimization-begin -->
+
+### Token Optimization (Claude Code ToolBox)
+
+_Active level: concise_
+
+- Respond concisely: 1-3 sentences max unless the user asks for detail.
+- Never restate the user's question or echo file contents back verbatim.
+- When showing code changes, show only modified lines with 2 lines of context.
+- Skip meta-commentary ("I'll now...", "Let me...", "Here's what I did...").
+- Before reading a file, check `.claude/project-map.md` for structural context.
+- If you already read a file this session and it hasn't changed, reference your memory instead of re-reading.
+- Do not read files matching `.claudeignore` patterns unless explicitly asked.
+
+<!-- cloude-code-toolbox:token-optimization-end -->
