@@ -18,7 +18,7 @@ type Step = {
   kind: Kind;
   tag: string; // what is travelling, shown above the node
   title: string;
-  text: string;
+  text: string; // a longer explanation, which the page does not show at the moment
   note: string; // the value at this step, shown beside the code
 };
 
@@ -29,7 +29,6 @@ export type Flow = {
   home: number; // the node that every response goes straight back to
   exits: [node: number, status: string][]; // where a response can leave the path, and what it carries
   replies: number[]; // nodes that get an answer from the node after them
-  footnote?: string; // under the diagram; without it the text of the current step goes there
   steps: Step[];
   code: [line: string, ...steps: number[]][]; // each line with the steps that run it
 };
@@ -38,26 +37,25 @@ export const FLOWS: Record<FlowId, Flow> = {
   full: {
     name: "full flow",
     nodes: [
-      { name: "React client", sub: "fetch", icon: "react" },
-      { name: "API Gateway", sub: "cors, proxy", icon: "gateway", opens: "gateway" },
-      { name: "1. Middleware", sub: "cors, json, router", icon: "layers", opens: "service" },
-      { name: "2. Validate", sub: "data valid?", icon: "checklist", opens: "validate" },
-      { name: "3. Controller", sub: "req / res", icon: "sliders", opens: "controller" },
-      { name: "4. Service", sub: "createProduct", icon: "cube" },
-      { name: "5. Repository", sub: "insertProduct", icon: "folder", opens: "repository" },
-      { name: "6. MySQL", sub: "products table", icon: "database" },
+      { name: "React client", sub: "user's browser", icon: "react" },
+      { name: "API Gateway", sub: "front door", icon: "gateway", opens: "gateway" },
+      { name: "Middleware", sub: "prepares request", icon: "layers", opens: "service" },
+      { name: "Validate", sub: "checks the data", icon: "checklist", opens: "validate" },
+      { name: "Controller", sub: "takes the request", icon: "sliders", opens: "controller" },
+      { name: "Service", sub: "does the work", icon: "cube" },
+      { name: "Repository", sub: "writes the query", icon: "folder", opens: "repository" },
+      { name: "MySQL", sub: "stores the data", icon: "database" },
     ],
     home: 1,
     exits: [[2, "404"], [3, "400"], [4, "201"]],
     replies: [0, 4, 5, 6],
-    footnote: "The response goes straight back from here. Middleware and Validate do not run again.",
     steps: [
       {
         node: 0,
         kind: "req",
         tag: "→ POST /api/products",
         title: "React sends the request",
-        text: 'The user clicked "Add product". fetch sends the method, URL, token and data together in one packet.',
+        text: 'The user clicked "Add product". React puts the product and the login token in a request and sends it to the backend.',
         note: "→ Keyboard, 1499",
       },
       {
@@ -65,7 +63,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ POST /products",
         title: "Gateway routes it to the right service",
-        text: "CORS and the token are checked first. Then the Gateway removes /api and passes the request to the product service.",
+        text: "The Gateway is the front door of the backend. It checks the token, then passes the request to the product service.",
         note: "→ /products",
       },
       {
@@ -73,7 +71,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ POST /products",
         title: "Middleware prepares the request",
-        text: "cors adds headers, json turns the text body into an object, and the router finds the right route.",
+        text: "It turns the JSON text into a normal object, then finds the code that handles /products.",
         note: "→ route found",
       },
       {
@@ -81,7 +79,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ POST /products",
         title: "Validate checks the data",
-        text: "Name is text and price is a number. Both are valid, so next() lets the request continue to the Controller.",
+        text: "Name must be text and price must be a number. Both are correct, so the request can continue.",
         note: "→ data is valid",
       },
       {
@@ -89,7 +87,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ POST /products",
         title: "Controller takes over",
-        text: "It reads name and price from req.body, then calls createProduct in the Service.",
+        text: "The Controller takes name and price out of the request and hands them to the Service.",
         note: "→ name and price",
       },
       {
@@ -97,7 +95,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ createProduct",
         title: "Service calls the Repository",
-        text: "It gets only name and price, not req or res. It asks the Repository to save them, and does not write any SQL itself.",
+        text: "The Service decides what has to be done. Here, it asks the Repository to save the product.",
         note: "→ calls insertProduct",
       },
       {
@@ -105,7 +103,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ insertProduct",
         title: "Repository prepares the query",
-        text: "Only the Repository talks to the database. It writes the INSERT query and sends it to MySQL.",
+        text: "Only the Repository talks to the database. It prepares the INSERT query that will save the product.",
         note: "→ SQL ready",
       },
       {
@@ -113,7 +111,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "req",
         tag: "→ INSERT",
         title: "MySQL saves the data",
-        text: "The INSERT runs here. Using ? sends the values separately, which protects against SQL injection. The new row gets id 7.",
+        text: "MySQL adds a new row to the products table and gives it id 7. The ? marks in the query protect against SQL injection.",
         note: "→ row saved, id 7",
       },
       {
@@ -121,7 +119,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "ok",
         tag: "← id 7",
         title: "Repository returns the new id",
-        text: "MySQL reports the id of the new row. The Repository passes only that id back to the Service.",
+        text: "Now the way back starts. The Repository gives the new id, 7, to the Service.",
         note: "← id 7",
       },
       {
@@ -129,7 +127,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "ok",
         tag: "← product 7",
         title: "Service returns the product",
-        text: "The Repository returned the new id. The Service puts it together with the name and price, and returns them to the Controller.",
+        text: "The Service puts the id, name and price together and gives the finished product to the Controller.",
         note: "← product with id 7",
       },
       {
@@ -137,7 +135,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "ok",
         tag: "← 201 Created",
         title: "Controller builds the response",
-        text: "The Service returned the new product. The Controller sends it back with status 201.",
+        text: 'The Controller sends the product back with status 201, which means "created".',
         note: "← 201 Created",
       },
       {
@@ -153,7 +151,7 @@ export const FLOWS: Record<FlowId, Flow> = {
         kind: "ok",
         tag: "← 201 Created",
         title: "React updates the screen",
-        text: "res.ok is true, so the new product is added to the list. The journey is complete.",
+        text: "React adds the new product to the list, and the user sees it. The journey is complete.",
         note: "← Keyboard, id 7",
       },
     ],
@@ -209,7 +207,6 @@ export const FLOWS: Record<FlowId, Flow> = {
     home: 0,
     exits: [[2, "404"], [4, "201"]],
     replies: [4],
-    footnote: "The response goes straight back from here. The earlier Gateway steps do not run again.",
     steps: [
       {
         node: 0,

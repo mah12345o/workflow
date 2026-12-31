@@ -140,8 +140,8 @@ type FlowDiagramProps = { id: FlowId; step: number; onOpen: (id: FlowId) => void
 // Draws a flow and shows how far the request has come.
 export function FlowDiagram({ id, step, onOpen }: FlowDiagramProps) {
   const flow = FLOWS[id];
-  const { nodes, home, exits, footnote, steps } = flow;
-  const { node, kind, tag, text } = steps[step];
+  const { nodes, home, exits, steps } = flow;
+  const { node, kind, tag } = steps[step];
   const { seen, wires } = trace(flow, step);
   const width = nodes.length * 170 + 30;
   const x = nodeX(node);
@@ -194,7 +194,6 @@ export function FlowDiagram({ id, step, onOpen }: FlowDiagramProps) {
         <div className={`tag ${kind}`} style={{ left: units(x) }}>
           {tag}
         </div>
-        <p className="footnote">{footnote ?? text}</p>
         <div className="legend">
           <span className="req">Request</span>
           <span className="ok">Response</span>

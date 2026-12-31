@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { ASIDES } from "./asides";
 import { CodeView } from "./code-view";
-import { FLOWS, type FlowId } from "./flow-data";
+import { FLOWS, type FlowId, type Kind } from "./flow-data";
 import { FlowDiagram } from "./flow-diagram";
 
 const STEP_MS = 2600;
+const WAY: Record<Kind, string> = { req: "Request going in", ok: "Response coming back" };
 
 type Place = { flow: FlowId; step: number };
 
@@ -14,9 +15,16 @@ export function RequestFlow() {
   const [view, setView] = useState<Place & { playing: boolean }>({ flow: "full", step: 0, playing: false });
   const [trail, setTrail] = useState<Place[]>([]); // where each open flow was opened from
   const { flow, step, playing } = view;
-  const { title, footnote, steps } = FLOWS[flow];
+  const { title, steps } = FLOWS[flow];
   const last = steps.length - 1;
   const aside = ASIDES[flow];
+
+  // The step numbers, split where the request turns into a response or back.
+  const groups: number[][] = [];
+  steps.forEach(({ kind }, i) => {
+    if (steps[i - 1]?.kind === kind) groups[groups.length - 1].push(i);
+    else groups.push([i]);
+  });
 
   function open(id: FlowId) {
     setTrail([...trail, { flow, step }]);
@@ -45,9 +53,15 @@ export function RequestFlow() {
           <button type="button" className="pill" onClick={goBack}>
             {`Back to ${FLOWS[trail[trail.length - 1].flow].name}`}
           </button>
-          <h2>{title}</h2>
+          <p>{title}</p>
         </div>
       ) : null}
+
+      <div className={`current ${steps[step].kind}`} aria-live="polite">
+        <h2>
+          <span>{step + 1}.</span> {steps[step].title}
+        </h2>
+      </div>
 
       <FlowDiagram id={flow} step={step} onOpen={open} />
 
@@ -60,25 +74,29 @@ export function RequestFlow() {
           {playing ? "Pause" : step === last ? "Replay" : "Play"}
         </button>
         <div className="steps" role="group" aria-label="Choose a step">
-          {steps.map(({ kind, title }, i) => (
-            <button
-              key={i}
-              type="button"
-              className={i <= step ? kind : ""}
-              aria-label={`Step ${i + 1}: ${title}`}
-              aria-current={i === step ? "step" : undefined}
-              onClick={() => setView({ flow, step: i, playing: false })}
-            >
-              {i + 1}
-            </button>
-          ))}
+          {groups.map((group) => {
+            const { kind } = steps[group[0]];
+            return (
+              <div key={group[0]}>
+                <div className={`way ${kind}`}>{WAY[kind]}</div>
+                <div className="numbers">
+                  {group.map((i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className={i <= step ? kind : ""}
+                      aria-label={`Step ${i + 1}: ${steps[i].title}`}
+                      aria-current={i === step ? "step" : undefined}
+                      onClick={() => setView({ flow, step: i, playing: false })}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </div>
-      </div>
-
-      <div className="current" aria-live="polite">
-        <h2>{steps[step].title}</h2>
-        {/* Without a footnote of its own, the diagram already shows this text. */}
-        {footnote ? <p>{steps[step].text}</p> : null}
       </div>
 
       <div className="details">
