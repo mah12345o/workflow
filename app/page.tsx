@@ -1,10 +1,5 @@
-import { RequestFlow } from "./request-flow";
+import { redirect } from "next/navigation";
 
 export default function Home() {
-  return (
-    <main>
-      <h1>Request and response</h1>
-      <RequestFlow />
-    </main>
-  );
+  redirect("/request-and-response");
 }
